@@ -306,7 +306,7 @@ def _count_swatches(style):
                if _match_key(style) in _match_key(f))
 
 
-def build_card(items, save_to=None, per_row=PER_ROW):
+def build_card(items, save_to=None, per_row=PER_ROW, missing=None):
     """Render every style onto one figure, laid out in a balanced grid.
 
     items   : list of (style, chosen, price) — chosen is a color name or list
@@ -315,6 +315,9 @@ def build_card(items, save_to=None, per_row=PER_ROW):
               past this many: 4->[4], 5->[5], 6->[3,3], 7->[4,3], 8->[4,4], ...
               A block widened for a wide photo counts as its width (~2 for a
               front + back photo).
+    missing : a list to append "STYLE / COLOR" to for every block drawn without
+              a hero photo (the same blocks the "no hero photo" line names), so
+              a caller can say which photos to find. Optional.
 
     Every hero photo is drawn at the SAME height, and each block is as wide as
     its photo needs at that height (never narrower than a plain block). So a
@@ -345,6 +348,8 @@ def build_card(items, save_to=None, per_row=PER_ROW):
     heroes, anys = [], []
     for style, chosen, _ in items:
         name, style_any = _hero_choice(style, chosen)
+        if name is None and missing is not None:
+            missing.append(f"{style} / {chosen}" if isinstance(chosen, str) else style)
         heroes.append(_prep_hero(_open(_style_path(), name), round(hero_h * DPI)) if name else None)
         anys.append(style_any)
     widths = [max(plain_w, h.width / h.height * hero_h) if h else plain_w for h in heroes]
@@ -392,9 +397,13 @@ def build_card(items, save_to=None, per_row=PER_ROW):
     return fig
 
 
-def item_fetch(SO_number=None):
-    if SO_number==None:
-        return 
+def _order_lines(SO_number):
+    """The order's styles off Salesforce: one row per style with its ordered
+    colors (in sales-order order) and its price. LookupError when there is no
+    such order, ValueError when it has no product lines.
+
+    SO_number goes into the SOQL as is: callers check it first (both routers
+    match it against [A-Za-z0-9-])."""
     q = f"""
     SELECT Id, Name,
         (SELECT Name,
@@ -412,8 +421,13 @@ def item_fetch(SO_number=None):
     WHERE Name = '{SO_number}'
     """
 
-    order = sf.query(q)["records"][0]
-    lines = order["kugo2p__Sales_Order_Product_Lines__r"]["records"]
+    records = sf.query(q)["records"]
+    if not records:
+        raise LookupError(f"{SO_number} isn't in Salesforce")
+    # simple_salesforce gives None, not an empty list, for an order with no lines
+    lines = (records[0]["kugo2p__Sales_Order_Product_Lines__r"] or {}).get("records") or []
+    if not lines:
+        raise ValueError(f"{SO_number} has no product lines")
 
     lines_df = pd.DataFrame(lines).drop(columns="attributes")
     lines_df['kugo2p__ProductName__c'] = (
@@ -433,11 +447,24 @@ def item_fetch(SO_number=None):
            Price=('Price', 'first'))
       .reset_index()
     )
-    styles = grouped['Style'].tolist()
-    colors = grouped['Color'].tolist()
-    prices = grouped['Price'].tolist()
-    items = list(zip(styles, colors, prices))
+    return grouped
+
+
+def _items(grouped):
+    return list(zip(grouped['Style'].tolist(), grouped['Color'].tolist(), grouped['Price'].tolist()))
+
+
+def order_items(SO_number):
+    """(style, colors, price) per style of the order, as build_card takes them.
+    Used by app/notices/card_service.py, which draws the card in memory."""
+    return _items(_order_lines(SO_number))
+
+
+def item_fetch(SO_number=None):
+    if SO_number==None:
+        return 
+    grouped = _order_lines(SO_number)
     out_dir = Path(settings.notice_output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    build_card(items, save_to=str(out_dir / f"{safe_filename(SO_number)} card.png"))
+    build_card(_items(grouped), save_to=str(out_dir / f"{safe_filename(SO_number)} card.png"))
     return grouped
