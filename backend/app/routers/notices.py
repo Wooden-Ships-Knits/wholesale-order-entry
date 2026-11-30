@@ -7,6 +7,9 @@ finished cards.
 
 Like the original main.py, each run clears the output folder first: the Cards
 list then always shows exactly what this run produced.
+
+A run holds card_service.CARD_LOCK, as /api/service/notice-card does: the card
+builder reads the season from a module global.
 """
 import logging
 import re
@@ -19,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from app.admin.security import AdminRequired
 from app.config import settings
+from app.notices import card_service
 
 logger = logging.getLogger(__name__)
 
@@ -48,33 +52,34 @@ def run_cards(payload: RunRequest) -> dict:
     # heavy, and nothing else in the app needs them.
     from app.notices.number_5 import SO_order
 
-    # The card builder reads the season from a module global (it was a script
-    # driven by varia.py). Setting it per request is the least invasive way to
-    # make it season-agnostic without rewriting the drawing code.
-    SO_order.season_code = payload.season_code
+    with card_service.CARD_LOCK:
+        # The card builder reads the season from a module global (it was a script
+        # driven by varia.py). Setting it per request is the least invasive way to
+        # make it season-agnostic without rewriting the drawing code.
+        SO_order.season_code = payload.season_code
 
-    # Start clean, as the standalone main.py did, so "Cards" only ever lists
-    # this run's output and old cards can't accumulate on the VM.
-    out = _card_dir()
-    out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob("*card.png"):
-        old.unlink()
-        logger.info("Cleared old card %s", old.name)
+        # Start clean, as the standalone main.py did, so "Cards" only ever lists
+        # this run's output and old cards can't accumulate on the VM.
+        out = _card_dir()
+        out.mkdir(parents=True, exist_ok=True)
+        for old in out.glob("*card.png"):
+            old.unlink()
+            logger.info("Cleared old card %s", old.name)
 
-    log: list[str] = []
-    cards: list[str] = []
-    for so in [s.strip() for s in payload.so_numbers]:
-        try:
-            SO_order.item_fetch(so)
-            name = f"{SO_order.safe_filename(so)} card.png"
-            if (_card_dir() / name).exists():
-                cards.append(name)
-                log.append(f"{so}: card generated")
-            else:
-                log.append(f"{so}: finished but no card file was written")
-        except Exception as exc:
-            logger.exception("Card generation failed for %s", so)
-            log.append(f"{so}: FAILED — {exc}")
+        log: list[str] = []
+        cards: list[str] = []
+        for so in [s.strip() for s in payload.so_numbers]:
+            try:
+                SO_order.item_fetch(so)
+                name = f"{SO_order.safe_filename(so)} card.png"
+                if (_card_dir() / name).exists():
+                    cards.append(name)
+                    log.append(f"{so}: card generated")
+                else:
+                    log.append(f"{so}: finished but no card file was written")
+            except Exception as exc:
+                logger.exception("Card generation failed for %s", so)
+                log.append(f"{so}: FAILED — {exc}")
 
     return {"ran": True, "ranAt": datetime.now(timezone.utc).isoformat(),
             "cards": cards, "log": log}
