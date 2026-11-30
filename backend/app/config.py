@@ -221,6 +221,9 @@ class Settings(BaseSettings):
     # Where synced Drive files are cached, and where finished cards are written.
     notice_cache_dir: str = "/output/notices/cache"
     notice_output_dir: str = "/output/notices"
+    # Token for POST /api/service/notice-card (routers/service.py), which the
+    # wholesale dashboard calls for email 5's card. Blank = endpoint off.
+    notice_card_service_token: str = ""
 
     # Which of the 3 newest collections the order form hides, unticked in
     # /admin -> Catalog. A small JSON file on a mounted volume
