@@ -74,6 +74,19 @@ def _is_new_account(payload: OrderSubmission) -> bool | None:
     return None
 
 
+def _order_copy_rep(order: Order) -> str | None:
+    """The rep to address the order copy to alongside the buyer, or None.
+
+    None for a customer-filled order (2026-12-02): a store ordering directly
+    gets its copy alone. The Sales Territory rep used to be added as the
+    fallback for an order with no writer, which put a rep on a customer's own
+    mail. The admin notice to ADMIN_EMAIL is separate and still goes out.
+    """
+    if order.filled_by == "customer":
+        return None
+    return sheets_client.rep_email_for_order(order.order_written_by, order.sales_territory)
+
+
 def _conflict_point(order: Order) -> tuple[float, float] | None:
     """Coordinates to run the conflict check from.
 
@@ -480,15 +493,16 @@ def submit_order(
     if settings.send_internal_notices:
         background.add_task(order_email.send_admin_copy, email_ctx, pdf_bytes, filename)
 
-    # The order copy, addressed to the buyer and the territory's lead rep so
-    # they always get the PDF. Sent for every order since 2026-08-05 — there is
+    # The order copy, addressed to the buyer and (for a rep-filled order) the
+    # order's rep so they get the PDF; a customer-filled order goes to the
+    # buyer alone (_order_copy_rep). Sent for every order since 2026-08-05 — there is
     # no "email me a copy" checkbox any more. Skipped when a signature link went out instead: the
     # quantities are not final until the buyer signs, so the copy is sent from
     # routers/sign.py once they have. The attachment is the same in-memory,
     # card-masked PDF, so it sends even if the disk write above failed.
     if not order.signature_token:
-        rep_to = sheets_client.rep_email_for_order(order.order_written_by, order.sales_territory)
-        if not rep_to:
+        rep_to = _order_copy_rep(order)
+        if not rep_to and order.filled_by != "customer":
             logger.info(
                 "No rep email for writer %r / territory %r — order %s copy "
                 "sent to the buyer only",

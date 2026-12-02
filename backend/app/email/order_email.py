@@ -7,6 +7,7 @@ Who gets the order PDF:
   send_admin_copy  — at submit, to ADMIN_EMAIL: the team's internal notice
   send_signed_copy — same, when the buyer signs via the emailed link
   send_order_copy  — the customer-facing copy, to the buyer AND their rep
+                     (the buyer alone when the customer filled the form)
 
 The first two are OFF by default since 2026-08-06 — see settings.
 send_internal_notices. They are still built and still sent when it is on, so
